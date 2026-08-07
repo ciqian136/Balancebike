@@ -36,8 +36,8 @@
 #include "MPU6050.h"
 #include "led.h"
 #include "key.h"
-#include "my_usart.h"
-#include "blue_usart.h"
+#include "uart_rx.h"
+#include "uart_tx.h"
 
 /* USER CODE END Includes */
 
@@ -113,16 +113,14 @@ int main(void)
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
   //schedule_init();
-  my_usart_init();   /* USART1 DMA+空闲中断不定长接收初始化（在MX_USART1_UART_Init之后） */
-  blue_usart_init(); /* USART2 蓝牙 DMA+空闲中断接收初始化 */
+  uart_rx_init(&huart1);   /* USART1 DMA+空闲中断不定长接收初始化（在MX_USART1_UART_Init之后） */
+  uart_rx_init(&huart2);   /* USART2 蓝牙 DMA+空闲中断接收初始化 */
   proto_parser_init(&proto_usart1);
   proto_parser_init(&proto_bt);
-  /* 连接自检：上电后两个串口各发一条测试数据，能收到即说明链路已通 */
+  /* 连接自检：上电后两个串口各发一条测试数据（普通发送 uart_printf，非阻塞） */
   {
-    const uint8_t test1[] = "USART1 OK\r\n";
-    const uint8_t test2[] = "USART2 OK\r\n";
-    my_usart_send(test1, sizeof(test1) - 1);
-    blue_usart_send(test2, sizeof(test2) - 1);
+    uart_printf(&huart1, "USART1 OK\r\n");
+    uart_printf(&huart2, "USART2 OK\r\n");
   }
   /* USER CODE END 2 */
 
@@ -134,7 +132,7 @@ int main(void)
 
     /* USART1（上位机/调试）接收处理：取出队列 -> 协议解析 -> 收到完整帧则回发 */
     static uint8_t rx_buf[128];
-    uint16_t n = my_usart_receive(rx_buf, sizeof(rx_buf));
+    uint16_t n = uart_rx_receive(&huart1, rx_buf, sizeof(rx_buf));
     for (uint16_t i = 0; i < n; i++)
     {
       SimpleProtocolFrame frame;
@@ -147,19 +145,14 @@ int main(void)
 
     /* USART2（蓝牙透传）接收处理：与 USART1 完全独立 */
     static uint8_t bt_buf[128];
-    uint16_t nb = blue_usart_receive(bt_buf, sizeof(bt_buf));
+    uint16_t nb = uart_rx_receive(&huart2, bt_buf, sizeof(bt_buf));
     for (uint16_t i = 0; i < nb; i++)
     {
       SimpleProtocolFrame frame;
       if (proto_parser_feed(&proto_bt, bt_buf[i], &frame))
       {
-        /* 蓝牙透传测试：收到完整帧，重封包后经 USART2 回发（可按 frame.cmd 分支做业务处理） */
-        uint8_t echo_buf[PROTO_DATA_MAX + 6];
-        frame.head = PROTO_HEAD;
-        frame.checksum = calculate_checksum(frame.cmd, frame.len, frame.data);
-        frame.tail = PROTO_TAIL;
-        uint16_t echo_len = simple_protocol_pack(&frame, echo_buf);
-        blue_usart_send(echo_buf, echo_len);
+        /* 蓝牙透传测试：收到完整帧，经 USART2 协议发送回发（可按 frame.cmd 分支做业务处理） */
+        send_protocol_frame_uart(&huart2, frame.cmd, frame.data, frame.len);
       }
     }
 

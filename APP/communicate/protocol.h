@@ -27,6 +27,7 @@ typedef struct
 uint8_t calculate_checksum(uint8_t cmd, uint16_t len, const uint8_t *data);
 uint16_t simple_protocol_pack(const SimpleProtocolFrame *frame, uint8_t *buffer);
 void send_protocol_frame(uint8_t cmd, const uint8_t *data, uint16_t data_len);
+void send_protocol_frame_uart(UART_HandleTypeDef *huart, uint8_t cmd, const uint8_t *data, uint16_t data_len);
 
 /* ==================== 逐字节协议解析器（多实例） ==================== */
 /*

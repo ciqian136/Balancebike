@@ -5,7 +5,8 @@
 #include "protocol.h"
 
 #include <string.h>
-#include "my_usart.h"
+#include "uart_tx.h"     /* 非阻塞发送 */
+#include "usart.h"       /* huart1 */
 
 // ②计算校验和（命令ID + 数据长度 + 数据内容）
 uint8_t calculate_checksum(uint8_t cmd, uint16_t len, const uint8_t *data)
@@ -42,8 +43,8 @@ uint16_t simple_protocol_pack(const SimpleProtocolFrame *frame, uint8_t *buffer)
     return idx;
 }
 
-// ④协议发送（通过 my_usart_send 经 USART1 发出）
-void send_protocol_frame(uint8_t cmd, const uint8_t *data, uint16_t data_len)
+// ④协议发送（非阻塞，可指定目标串口）
+void send_protocol_frame_uart(UART_HandleTypeDef *huart, uint8_t cmd, const uint8_t *data, uint16_t data_len)
 {
     SimpleProtocolFrame frame;
     uint8_t buffer[PROTO_DATA_MAX + 6];  // 帧头+命令+长度(2)+校验+帧尾 共6字节
@@ -64,8 +65,14 @@ void send_protocol_frame(uint8_t cmd, const uint8_t *data, uint16_t data_len)
     // 封包
     uint16_t frame_len = simple_protocol_pack(&frame, buffer);
 
-    // 发送
-    my_usart_send(buffer, frame_len);
+    // 非阻塞发送（经 uart_send 入发送环形缓冲，由中断逐段发出）
+    uart_send(huart, buffer, frame_len);
+}
+
+// 兼容旧接口：默认发往 USART1（上位机/调试）
+void send_protocol_frame(uint8_t cmd, const uint8_t *data, uint16_t data_len)
+{
+    send_protocol_frame_uart(&huart1, cmd, data, data_len);
 }
 
 // ⑤协议解析（接收方向）：逐字节状态机（多实例，每个串口各自一个 proto_parser_t）

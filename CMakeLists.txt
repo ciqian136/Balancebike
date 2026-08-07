@@ -53,10 +53,10 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/encoder.h
         Hardware/motor.c
         Hardware/motor.h
-        Hardware/my_usart.c
-        Hardware/my_usart.h
-        Hardware/blue_usart.c
-        Hardware/blue_usart.h
+        Hardware/uart_rx.c
+        Hardware/uart_rx.h
+        Hardware/uart_tx.c
+        Hardware/uart_tx.h
         APP/communicate/protocol.c
         APP/communicate/protocol.h
 
