@@ -33,5 +33,9 @@ typedef struct
     float out_min;      // PID输出下限，限制最小输出
 } PID_t;
 
+/* PID 清零全部状态变量(参数 kp/ki/kd、限幅、偏移 需外部赋值) */
+void PID_init(PID_t *p);
+/* 位置式PID:微分先行 + 不完全微分 + 遇限削弱积分, 执行一个周期 */
+void PID_update(PID_t *p);
 
 #endif //BASETEST_PID_H

@@ -57,8 +57,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/uart_rx.h
         Hardware/uart_tx.c
         Hardware/uart_tx.h
-        APP/communicate/protocol.c
-        APP/communicate/protocol.h
+        APP/communicate/pid_debug.c
+        APP/communicate/pid_debug.h
         APP/PID/PID.c
         APP/PID/PID.h
 
@@ -83,6 +83,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         APP
         APP/task
         APP/communicate
+        APP/PID
         Hardware/basic
         Hardware
 )

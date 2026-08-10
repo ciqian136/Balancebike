@@ -1,7 +1,7 @@
 //
 // Created by USER on 2026/8/7.
 //
-// DMA + 空闲中断 不定长接收（USART1/2 统一，HAL 原生实现）
+// DMA + 空闲中断 不定长接收（USART2 蓝牙，HAL 原生实现）
 //
 // 接收原理：
 //   使用 HAL_UARTEx_ReceiveToIdle_DMA() 启动 DMA 循环接收 + 串口空闲中断。
@@ -14,7 +14,7 @@
 
 #include "uart_rx.h"
 #include "stm32f1xx_hal.h"
-#include "usart.h"      /* huart1, huart2 */
+#include "usart.h"      /* huart2(蓝牙) */
 
 /* ==================== 环形队列实现 ==================== */
 /*
@@ -31,7 +31,7 @@ bool queue_write(ring_queue_t *q, const uint8_t *data, uint16_t len)
         return false;
     }
 
-    uint16_t mask = q->size - 1;
+    uint16_t mask = q->size - 1;                           /* 形掩码用于取模 */
     uint16_t used = (q->wrIdx - q->rdIdx) & mask;          /* 已用字节数 */
     if ((q->size - 1U - used) < len)                       /* 空间不足（预留1字节） */
     {
@@ -78,17 +78,15 @@ typedef struct
     uint8_t            queue_buf[RX_QUEUE_SIZE];
 } uart_rx_t;
 
-/* USART1/USART2 各一份，与 uart_tx.c 的 uart_tx[] 表模式一致 */
-static uart_rx_t uart_rx[2] = {
-    { .huart = &huart1, .queue = { .wrIdx = 0, .rdIdx = 0, .size = RX_QUEUE_SIZE, .buf = NULL } },
+/* USART2 蓝牙的接收实例 */
+static uart_rx_t uart_rx[1] = {
     { .huart = &huart2, .queue = { .wrIdx = 0, .rdIdx = 0, .size = RX_QUEUE_SIZE, .buf = NULL } },
 };
 
 /* 用 huart->Instance 定位实例；不认识的串口返回 NULL */
 static uart_rx_t *rx_get(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART1) return &uart_rx[0];
-    if (huart->Instance == USART2) return &uart_rx[1];
+    if (huart->Instance == USART2) return &uart_rx[0];
     return NULL;
 }
 

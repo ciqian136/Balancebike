@@ -10,8 +10,8 @@
 #include <stdarg.h>
 
 /* 非阻塞发送配置（每串口各一份） */
-#define UART_SEND_TX_RING_SIZE  512   /* 发送环形缓冲大小（2 的幂） */
-#define UART_SEND_CHUNK_MAX     256   /* 单次中断发送最大字节数 */
+#define UART_SEND_TX_RING_SIZE  128   /* 发送环形缓冲大小（2 的幂） */
+#define UART_SEND_CHUNK_MAX     64   /* 单次中断发送最大字节数 */
 
 /*
  * ==================== 普通发送（非阻塞） ====================

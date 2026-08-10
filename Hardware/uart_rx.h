@@ -11,7 +11,7 @@
 #include <stddef.h>
 
 /* ==================== 接收参数 ==================== */
-#define DMA_RX_BUF_SIZE  256
+#define DMA_RX_BUF_SIZE  128
 /* 接收队列大小（2的幂）。队列是中断与主循环之间的缓冲，
  * 必须大于 DMA 缓冲区才能吸收"整圈"写入，减少突发数据丢失。
  * 这里取 2×DMA_RX_BUF_SIZE。 */
@@ -31,16 +31,15 @@ bool     queue_write(ring_queue_t *q, const uint8_t *data, uint16_t len);
 uint16_t queue_read(ring_queue_t *q, uint8_t *data, uint16_t len);
 bool     queue_is_empty(ring_queue_t *q);
 
-/* ==================== DMA + 空闲中断 不定长接收（USART1/2 统一） ==================== */
+/* ==================== DMA + 空闲中断 不定长接收（USART2 蓝牙） ==================== */
 /*
  * 使用说明：
- * 1. 依赖 CubeMX 生成的各串口 DMA 配置（usart.c 中 hdma_usart1_rx=DMA1_Ch5 循环 /
- *    hdma_usart2_rx=DMA1_Ch6 循环）和 dma.c 的 MX_DMA_Init()，
- *    须在 MX_USARTx_UART_Init() 之后调用 uart_rx_init(huart)；
+ * 1. 依赖 CubeMX 生成的串口 DMA 配置（usart.c 中 hdma_usart2_rx=DMA1_Ch6 循环）
+ *    和 dma.c 的 MX_DMA_Init()，须在 MX_USART2_UART_Init() 之后调用 uart_rx_init(huart)；
  * 2. 接收：空闲/半传输/全传输事件由本模块的全局 HAL_UARTEx_RxEventCallback 处理，
  *    自动把收到的字节写入对应串口的接收队列；主循环调用 uart_rx_receive() 取出；
  * 3. 发送：走 Hardware/uart_tx.h 的 uart_send() / uart_printf()（非阻塞）；
- * 4. 波特率与 usart.c 中对应串口配置一致（USART1 115200，USART2 9600 蓝牙）。
+ * 4. 波特率与 usart.c 中 USART2 配置一致（9600 蓝牙）。
  */
 void     uart_rx_init(UART_HandleTypeDef *huart);
 uint16_t uart_rx_receive(UART_HandleTypeDef *huart, uint8_t *buf, uint16_t len);

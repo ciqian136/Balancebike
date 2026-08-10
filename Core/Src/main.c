@@ -99,10 +99,9 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM3_Init();
   MX_TIM4_Init();
-  MX_USART1_UART_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  schedule_init();   /* 外设与串口初始化(含USART1/2的DMA+空闲接收),由调度器统一管理 */
+  schedule_init();   /* 外设与串口初始化(含USART2蓝牙的DMA+空闲接收),由调度器统一管理 */
   /* USER CODE END 2 */
 
   /* Infinite loop */

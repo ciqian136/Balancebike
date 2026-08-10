@@ -1,17 +1,17 @@
 //
 // Created by USER on 2026/8/7.
 //
-// 通用非阻塞发送层（uart_printf / uart_send），USART1/2 共用
+// 通用非阻塞发送层（uart_printf / uart_send），USART2 蓝牙使用
 //
 // 实现：每串口一个发送环形缓冲，配合 HAL_UART_Transmit_IT 逐段中断发送。
 //   - 发送方（主循环）只写 wr，写入环形缓冲并尝试启动发送；
 //   - HAL_UART_TxCpltCallback（中断）推进 rd，并在有剩余数据时继续发下一段；
 //   - 单生产者/单消费者，发送侧与接收侧（DMA+空闲）完全独立。
 //
-// 依赖：CubeMX 已使能 USART1/2 的中断（HAL_UART_IRQHandler 负责 TXE/TC 处理）。
+// 依赖：CubeMX 已使能 USART2 的中断（HAL_UART_IRQHandler 负责 TXE/TC 处理）。
 
 #include "uart_tx.h"
-#include "usart.h"      /* huart1, huart2 */
+#include "usart.h"      /* huart2(蓝牙) */
 
 #include <stdio.h>
 #include <string.h>
@@ -28,16 +28,14 @@ typedef struct
     volatile uint16_t  last_len;                        /* 上一次 IT 发送字节数 */
 } uart_tx_t;
 
-/* [0]=USART1, [1]=USART2 */
-static uart_tx_t uart_tx[2] = {
-    { .huart = &huart1 },
+/* USART2 蓝牙的发送状态 */
+static uart_tx_t uart_tx[1] = {
     { .huart = &huart2 },
 };
 
 static uart_tx_t *tx_get(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART1) return &uart_tx[0];
-    if (huart->Instance == USART2) return &uart_tx[1];
+    if (huart->Instance == USART2) return &uart_tx[0];
     return NULL;
 }
 
