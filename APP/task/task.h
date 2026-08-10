@@ -26,4 +26,5 @@ void key_proc(void);
 void MPU6050_proc(void);
 void encoder_proc(void);
 void led_proc(void);
+void uart_proc(void);
 #endif //BASETEST_TASK_H

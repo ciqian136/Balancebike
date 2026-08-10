@@ -60,17 +60,17 @@ Key invariants:
 
 ### Frame protocol (`APP/communicate/protocol.c`)
 
-Frame format: `0x55 | CMD | LEN_LO | LEN_H | DATA[LEN] | CHECKSUM | 0xFF`. Checksum = sum of CMD + LEN bytes + all data bytes (8-bit). Encode: `send_protocol_frame_uart(huart, cmd, data, len)` / `send_protocol_frame()` (defaults to USART1). Decode: `proto_parser_t` is a **multi-instance byte state machine** — each UART owns its own parser (`proto_parser_feed()` returns true on a validated frame). `main.c` currently just echoes received frames back; branch on `frame.cmd` there for business logic.
+Frame format: `0x55 | CMD | LEN_LO | LEN_H | DATA[LEN] | CHECKSUM | 0xFF`. Checksum = sum of CMD + LEN bytes + all data bytes (8-bit). Encode: `send_protocol_frame_uart(huart, cmd, data, len)` / `send_protocol_frame()` (defaults to USART1). Decode: `proto_parser_t` is a **multi-instance byte state machine** — each UART owns its own parser (`proto_parser_feed()` returns true on a validated frame). The `uart_proc` task in `task.c` drains both UART queues, feeds the parsers, and echoes validated frames back; branch on `frame.cmd` there for business logic.
 
 ### Task scheduler (`APP/task/schedule.c`)
 
 Cooperative, time-sliced loop: `schedule_task_t[]` holds `{func, period_ms}` and `schedule_run()` fires each when `HAL_GetTick()` elapses. Tasks in `task.c` communicate through **shared global variables** (producers write, OLED task reads: `key_display_id`, `mpu6050_data`, `encoder0/1`, `motor0/1_value`).
 
-**Currently `schedule_init()` / `schedule_run()` are commented out in `main.c`** — the main loop only services the two UARTs. Re-enable them when wiring sensors/actuators back into the loop.
+`schedule_init()` is the single entry point for all app-layer hardware init (including `uart_rx_init(&huart1/2)`); `main.c` is now a thin shell that calls `schedule_init()` once then loops on `schedule_run()`. Add new periodic work as a `{func, period_ms}` entry in `schedule_task_t[]`.
 
 ## Gotchas
 
 - Only ever call `uart_rx_init(&huart)` **after** `MX_DMA_Init()` + the corresponding `MX_USARTx_UART_Init()` (it starts DMA reception).
 - HAL UART/DMA callbacks are project-wide singletons — the strong implementations in `uart_rx.c` (RxEvent + Error) and `uart_tx.c` (TxCplt) are the only ones allowed; new UARTs must be added to the `uart_rx[]` table / `tx_get()`, not redefined.
-- `rx_buf`/`bt_buf` in `main.c` are `static` locals inside the `while(1)` loop — they're fine, just don't move them to a stack-unsafe scope.
+- `rx_buf`/`bt_buf` in `task.c`'s `uart_proc` are `static` locals — they're fine, just don't move them to a stack-unsafe scope.
 - `proto_parser_t.frame.data` points into the parser instance's internal buffer and is overwritten by the next frame — copy it out if you need it beyond the callback.

@@ -59,6 +59,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/uart_tx.h
         APP/communicate/protocol.c
         APP/communicate/protocol.h
+        APP/PID/PID.c
+        APP/PID/PID.h
 
 )
 

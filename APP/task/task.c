@@ -3,6 +3,9 @@
 //
 
 #include "task.h"
+#include "protocol.h"   /* 协议帧解析 */
+#include "uart_rx.h"    /* 串口接收队列 */
+#include "usart.h"      /* huart1, huart2 */
 
 /* ================= 任务间共享的全局变量 ================= */
 uint8_t key_display_id = 0xFF;       // 最近单击的按键ID(key_proc任务写入,OLED任务显示)
@@ -88,4 +91,40 @@ void encoder_proc(void)
 void led_proc(void)
 {
     led_toggle();
+}
+
+/* ================= 串口收发任务 ================= */
+/* 协议解析器(每个串口独立实例,独立解析互不干扰)。
+ * 静态存储即自动清零:state==PROTO_STATE_IDLE(0)、data_idx==0,与 proto_parser_init() 等效 */
+static proto_parser_t proto_usart1;
+static proto_parser_t proto_bt;
+
+// 串口任务:轮询两个串口的接收队列 -> 送入协议解析器 -> 收到完整帧则回发
+void uart_proc(void)
+{
+    /* USART1（上位机/调试）接收处理 */
+    static uint8_t rx_buf[128];
+    uint16_t n = uart_rx_receive(&huart1, rx_buf, sizeof(rx_buf));
+    for (uint16_t i = 0; i < n; i++)
+    {
+        SimpleProtocolFrame frame;
+        if (proto_parser_feed(&proto_usart1, rx_buf[i], &frame))
+        {
+            /* 收到一帧完整数据,把帧原样发回(可按 frame.cmd 分支做业务处理) */
+            send_protocol_frame(frame.cmd, frame.data, frame.len);
+        }
+    }
+
+    /* USART2（蓝牙透传）接收处理:与 USART1 完全独立 */
+    static uint8_t bt_buf[128];
+    uint16_t nb = uart_rx_receive(&huart2, bt_buf, sizeof(bt_buf));
+    for (uint16_t i = 0; i < nb; i++)
+    {
+        SimpleProtocolFrame frame;
+        if (proto_parser_feed(&proto_bt, bt_buf[i], &frame))
+        {
+            /* 收到完整帧,经 USART2 协议发送回发(可按 frame.cmd 分支做业务处理) */
+            send_protocol_frame_uart(&huart2, frame.cmd, frame.data, frame.len);
+        }
+    }
 }

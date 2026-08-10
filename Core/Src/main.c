@@ -29,15 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "protocol.h"
 #include "schedule.h"
-#include "task.h"
-#include "OLED.h"
-#include "MPU6050.h"
-#include "led.h"
-#include "key.h"
-#include "uart_rx.h"
-#include "uart_tx.h"
 
 /* USER CODE END Includes */
 
@@ -59,9 +51,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-/* USART1 / USART2(蓝牙) 各自的协议解析实例，独立解析互不干扰 */
-static proto_parser_t proto_usart1;
-static proto_parser_t proto_bt;
+
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -112,49 +102,14 @@ int main(void)
   MX_USART1_UART_Init();
   MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
-  //schedule_init();
-  uart_rx_init(&huart1);   /* USART1 DMA+空闲中断不定长接收初始化（在MX_USART1_UART_Init之后） */
-  uart_rx_init(&huart2);   /* USART2 蓝牙 DMA+空闲中断接收初始化 */
-  proto_parser_init(&proto_usart1);
-  proto_parser_init(&proto_bt);
-  /* 连接自检：上电后两个串口各发一条测试数据（普通发送 uart_printf，非阻塞） */
-  {
-    uart_printf(&huart1, "USART1 OK\r\n");
-    uart_printf(&huart2, "USART2 OK\r\n");
-  }
+  schedule_init();   /* 外设与串口初始化(含USART1/2的DMA+空闲接收),由调度器统一管理 */
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    //schedule_run();
-
-    /* USART1（上位机/调试）接收处理：取出队列 -> 协议解析 -> 收到完整帧则回发 */
-    static uint8_t rx_buf[128];
-    uint16_t n = uart_rx_receive(&huart1, rx_buf, sizeof(rx_buf));
-    for (uint16_t i = 0; i < n; i++)
-    {
-      SimpleProtocolFrame frame;
-      if (proto_parser_feed(&proto_usart1, rx_buf[i], &frame))
-      {
-        /* 收到一帧完整数据，把帧原样发回（可按 frame.cmd 分支做业务处理） */
-        send_protocol_frame(frame.cmd, frame.data, frame.len);
-      }
-    }
-
-    /* USART2（蓝牙透传）接收处理：与 USART1 完全独立 */
-    static uint8_t bt_buf[128];
-    uint16_t nb = uart_rx_receive(&huart2, bt_buf, sizeof(bt_buf));
-    for (uint16_t i = 0; i < nb; i++)
-    {
-      SimpleProtocolFrame frame;
-      if (proto_parser_feed(&proto_bt, bt_buf[i], &frame))
-      {
-        /* 蓝牙透传测试：收到完整帧，经 USART2 协议发送回发（可按 frame.cmd 分支做业务处理） */
-        send_protocol_frame_uart(&huart2, frame.cmd, frame.data, frame.len);
-      }
-    }
+    schedule_run();   /* 协同调度:按键/编码器/MPU6050/OLED/串口等任务按周期执行 */
 
     /* USER CODE END WHILE */
 
