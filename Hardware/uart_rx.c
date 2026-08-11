@@ -13,60 +13,11 @@
 // DMA 与 NVIC 由 CubeMX 生成的 dma.c / usart.c 配置，此处不再重复配置。
 
 #include "uart_rx.h"
+#include "queue.h"      /* 通用环形队列（接收缓冲） */
 #include "stm32f1xx_hal.h"
 #include "usart.h"      /* huart2(蓝牙) */
 
-/* ==================== 环形队列实现 ==================== */
-/*
- * 说明：size 必须为 2 的幂，用 (index) & (size-1) 实现环绕。
- * 生产者（中断）只写 wrIdx，消费者（主循环）只读 rdIdx，
- * 单生产者单消费者，无需加锁。
- * 注意：预留 1 字节槽位（实际容量 size-1），避免"写满恰好回绕到 rdIdx"
- *       导致空/满无法区分、整批数据不可见的问题。
- */
-bool queue_write(ring_queue_t *q, const uint8_t *data, uint16_t len)
-{
-    if (len == 0)
-    {
-        return false;
-    }
-
-    uint16_t mask = q->size - 1;                           /* 形掩码用于取模 */
-    uint16_t used = (q->wrIdx - q->rdIdx) & mask;          /* 已用字节数 */
-    if ((q->size - 1U - used) < len)                       /* 空间不足（预留1字节） */
-    {
-        return false;                                      /* 丢弃本次数据 */
-    }
-
-    for (uint16_t i = 0; i < len; i++)
-    {
-        q->buf[q->wrIdx] = data[i];
-        q->wrIdx = (q->wrIdx + 1) & mask;
-    }
-    return true;
-}
-
-uint16_t queue_read(ring_queue_t *q, uint8_t *data, uint16_t len)
-{
-    uint16_t mask = q->size - 1;
-    uint16_t used = (q->wrIdx - q->rdIdx) & mask;          /* 已用字节数 */
-    if (used < len)                                        /* 不足则只读现有的 */
-    {
-        len = used;
-    }
-
-    for (uint16_t i = 0; i < len; i++)
-    {
-        data[i] = q->buf[q->rdIdx];
-        q->rdIdx = (q->rdIdx + 1) & mask;
-    }
-    return len;
-}
-
-bool queue_is_empty(ring_queue_t *q)
-{
-    return (q->wrIdx == q->rdIdx);
-}
+/* 接收队列使用通用模块 Hardware/queue.c（环形队列不变量见 queue.h） */
 
 /* ==================== 每串口的接收实例 ==================== */
 typedef struct
@@ -80,7 +31,7 @@ typedef struct
 
 /* USART2 蓝牙的接收实例 */
 static uart_rx_t uart_rx[1] = {
-    { .huart = &huart2, .queue = { .wrIdx = 0, .rdIdx = 0, .size = RX_QUEUE_SIZE, .buf = NULL } },
+    { .huart = &huart2 },   /* 队列缓冲/容量在 uart_rx_init 里由 queue_init 绑定 */
 };
 
 /* 用 huart->Instance 定位实例；不认识的串口返回 NULL */
@@ -180,8 +131,8 @@ void uart_rx_init(UART_HandleTypeDef *huart)
         return;
     }
 
-    /* 绑定接收队列缓冲（size 已在静态初始化中指定） */
-    r->queue.buf = r->queue_buf;
+    /* 初始化接收队列（绑定缓冲区与容量） */
+    queue_init(&r->queue, r->queue_buf, RX_QUEUE_SIZE);
     r->last_rx_size = 0;
 
     if (HAL_UARTEx_ReceiveToIdle_DMA(huart, r->dma_buf, DMA_RX_BUF_SIZE) != HAL_OK)

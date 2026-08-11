@@ -21,16 +21,9 @@ task schedule_task_t[]=
 
 void schedule_init(void)
 {
-    //计算任务数量
-    task_num=sizeof(schedule_task_t)/sizeof(task);
+    task_num=sizeof(schedule_task_t)/sizeof(task);  //计算任务数量
 
     uart_rx_init(&huart2);   /* USART2 蓝牙 DMA+空闲接收 */
-    PID_init(&pid_speed);          /* PID清零 */
-    pid_speed.out_max = 100.0f;    /* 输出限幅默认值(可经协议/代码调整) */
-    pid_speed.out_min = -100.0f;
-    pid_speed.error_integral_max = 100.0f;
-    pid_speed.error_integral_min = -100.0f;
-    pid_speed.d_alpha = 0.3f;      /* 不完全微分滤波系数默认值(kp/ki/kd初值0,经蓝牙协议调节) */
     OLED_Init();
     MPU6050_Init();
     key_init();

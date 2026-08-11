@@ -53,6 +53,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/encoder.h
         Hardware/motor.c
         Hardware/motor.h
+        Hardware/queue.c
+        Hardware/queue.h
         Hardware/uart_rx.c
         Hardware/uart_rx.h
         Hardware/uart_tx.c

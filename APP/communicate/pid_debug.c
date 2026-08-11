@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include <stdlib.h>    /* strtof */
 
+#define DEBUG_PID pid_angle
 /* ==================== 工具函数 ==================== */
 
 /* 大小写不敏感比较(手动小写,不依赖 ctype) */
@@ -42,9 +43,9 @@ typedef struct
 
 static pid_param_entry_t pid_params[] =
 {
-    { "kp", &pid_speed.kp },
-    { "ki", &pid_speed.ki },
-    { "kd", &pid_speed.kd },
+    { "kp", &DEBUG_PID.kp },
+    { "ki", &DEBUG_PID.ki },
+    { "kd", &DEBUG_PID.kd },
 };
 #define PID_PARAM_NUM (sizeof(pid_params) / sizeof(pid_params[0]))
 
@@ -139,5 +140,5 @@ void pid_debug_bt_send_boot(void)
 void pid_debug_report_bt(void)
 {
     uart_printf(&huart2, "[plot,%.2f,%.2f]\r\n",
-                pid_speed.target, pid_speed.actual);
+                DEBUG_PID.target, DEBUG_PID.actual);
 }
