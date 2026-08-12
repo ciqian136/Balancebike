@@ -36,6 +36,11 @@
 #define	MPU6050_PWR_MGMT_2		0x6C
 #define	MPU6050_WHO_AM_I		0x75
 
+/* 满量程与换算系数(须与 MPU6050.c 中的寄存器配置保持一致) */
+#define	MPU6050_ACCEL_FS_G		4.0f     /* 加速度计满量程 ±4g */
+#define	MPU6050_GYRO_FS_DPS		500.0f   /* 陀螺仪满量程 ±500°/s */
+
+
 typedef struct
 {
     int16_t ACC_X;

@@ -97,10 +97,10 @@ void MPU6050_Init(void)
     // 5. 配置MPU6050寄存器
     MPU6050_WriteReg(MPU6050_PWR_MGMT_1, 0x01);   // 退出睡眠，时钟源为X轴陀螺仪
     MPU6050_WriteReg(MPU6050_PWR_MGMT_2, 0x00);   // 所有轴不待机
-    MPU6050_WriteReg(MPU6050_SMPLRT_DIV, 0x09);   // 采样率分频
-    MPU6050_WriteReg(MPU6050_CONFIG, 0x06);       // DLPF配置
-    MPU6050_WriteReg(MPU6050_GYRO_CONFIG, 0x18);  // ±2000°/s
-    MPU6050_WriteReg(MPU6050_ACCEL_CONFIG, 0x18); // ±16g
+    MPU6050_WriteReg(MPU6050_SMPLRT_DIV, 0x07);   // 采样率分频目前1ms更新一次
+    MPU6050_WriteReg(MPU6050_CONFIG, 0x00);       // 不进行滤波
+    MPU6050_WriteReg(MPU6050_GYRO_CONFIG, 0x08);  // ±500°/s
+    MPU6050_WriteReg(MPU6050_ACCEL_CONFIG, 0x08); // ±4g
 
     // 可选：检查WHO_AM_I以验证通信
     // uint8_t id = MPU6050_GetID();

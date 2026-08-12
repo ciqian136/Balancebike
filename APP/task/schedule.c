@@ -5,18 +5,18 @@
 #include "task.h"
 #include "schedule.h"
 #include "uart_rx.h"      /* 串口 DMA+空闲接收初始化 */
-#include "pid_debug.h"    /* PID 调试上报任务 */
+#include "communicate/blue_uart_control.h"  /* 通用蓝牙控制框架(周期上报任务) */
 uint8_t task_num;
 
 task schedule_task_t[]=
 {
     {OLED_proc,50,0},
     {key_proc,10,0},
-    {MPU6050_proc,100,0},
-    {PID_control_proc,10,0},  /* PID速度环:编码器采样+PID计算+电机驱动 */
+    {MPU6050_proc,10,0},
+    {PID_proc,10,0},
     {led_proc,500,0},
-    {uart_proc,1,0},           /* 串口收发:1ms高频轮询,及时取走蓝牙接收队列 */
-    {pid_debug_report_bt,40,0},/* USART2蓝牙曲线: [plot,...] (9600慢,40ms) */
+    {uart_proc,1,0},
+    {blue_uart_report,40,0},
 };
 
 void schedule_init(void)
@@ -29,7 +29,7 @@ void schedule_init(void)
     key_init();
     encoder_init();
     motor_init();
-    pid_debug_bt_send_boot();/* 上电给蓝牙发送开启提示 */
+    blue_uart_send_boot();   /* 上电给蓝牙发送开启提示 */
 }
 
 void schedule_run(void)

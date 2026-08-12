@@ -59,8 +59,8 @@ add_executable(${CMAKE_PROJECT_NAME}
         Hardware/uart_rx.h
         Hardware/uart_tx.c
         Hardware/uart_tx.h
-        APP/communicate/pid_debug.c
-        APP/communicate/pid_debug.h
+        APP/communicate/blue_uart_control.c
+        APP/communicate/blue_uart_control.h
         APP/PID/PID.c
         APP/PID/PID.h
 
