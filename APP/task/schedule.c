@@ -1,22 +1,21 @@
 //
 // Created by USER on 2026/8/2.
 //
+// 主循环调度器: 只调度非实时任务(OLED/按键/遥控/LED/蓝牙)
+//   姿态 + 三环PID 已在 TIM1 1ms 中断内分频执行(见 task.c control_loop_10ms/50ms)
 
 #include "task.h"
 #include "schedule.h"
 #include "uart_rx.h"      /* 串口 DMA+空闲接收初始化 */
 #include "communicate/blue_uart_control.h"  /* 通用蓝牙控制框架(周期上报任务) */
+#include "tim.h"          /* htim1: 启动1ms中断 */
 uint8_t task_num;
 
 task schedule_task_t[]=
 {
-    {OLED_proc,50,0},
+    {OLED_proc,200,0},      /* OLED 200ms 局部刷新(避免软件I2C全刷拖慢主循环) */
     {key_proc,10,0},
-    {MPU6050_proc,10,0},
-    {PID_speed_proc,50,0},      /* 速度环(外环):50ms读编码器算速度,输出给角度环目标 */
-    {PID_turn_proc,50,0},       /* 转向环:50ms差分速度->差分PWM,左右转弯 */
-    {PID_angel_proc,5,0},       /* 角度环(内环):5ms控制电机 */
-    {remote_proc,20,0},         /* 蓝牙摇杆遥控:20ms摇杆值->速度/转向环目标 */
+    {remote_proc,20,0},     /* 蓝牙摇杆遥控:20ms摇杆值->速度/转向环目标 */
     {led_proc,50,0},
     {uart_proc,1,0},
     {blue_uart_report,40,0},
@@ -33,6 +32,8 @@ void schedule_init(void)
     encoder_init();
     motor_init();
     blue_uart_send_boot();   /* 上电给蓝牙发送开启提示 */
+
+    HAL_TIM_Base_Start_IT(&htim1);   /* 启动 TIM1 1ms 中断: 姿态+三环PID 控制环 */
 }
 
 void schedule_run(void)

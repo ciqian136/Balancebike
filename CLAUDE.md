@@ -68,19 +68,19 @@ Slider values are written into the active debug loop `PID_t pid_speed` (aliased 
 
 ### Task scheduler (`APP/task/schedule.c`)
 
-Cooperative, time-sliced loop: `schedule_task_t[]` holds `{func, period_ms}` and `schedule_run()` fires each when `HAL_GetTick()` elapses. Tasks in `task.c` communicate through **module-local globals** (角度/速度/PWM 状态, `run_flag` 等) plus three extern PID globals `pid_angle` / `pid_speed` / `pid_turn` (declared in `task.h`). The active debug/control loop is **`pid_angle`**, aliased `DEBUG_PID` (OLED/蓝牙命令默认调试对象).
+Cooperative, time-sliced loop: `schedule_task_t[]` holds `{func, period_ms}` and `schedule_run()` fires each when `HAL_GetTick()` elapses. **主循环调度器只跑非实时任务** (OLED 200ms局部刷新 / 按键 / 蓝牙 / LED / 遥控); 姿态解算 + 三环PID 全部在 **TIM1 1ms 定时中断** 内分频执行 (见下), 与参考工程(09-遥控器控制平衡车+数据回传)的硬实时结构一致。Tasks in `task.c` communicate through **module-local globals** (角度/速度/PWM 状态, `run_flag` 等) plus three extern PID globals `pid_angle` / `pid_speed` / `pid_turn` (declared in `task.h`). The active debug/control loop is **`pid_angle`**, aliased `DEBUG_PID` (OLED/蓝牙命令默认调试对象).
 
-`schedule_init()` is the single entry point for all app-layer hardware init (including `uart_rx_init(&huart2)` and `blue_uart_send_boot()` for the Bluetooth boot prompt); the three PID globals get their defaults from static initializers in `task.c` (`pid_angle`: kp=3.5/ki=0.1/kd=1.5, out ±100; `pid_speed`: kp=2.1/ki=0.015/kd=1.3, out_max/min = ±15 (输出=期望倾角); `pid_turn`: kp=4/ki=3/kd=0, out ±50). `main.c` is now a thin shell that calls `schedule_init()` once then loops on `schedule_run()`. Add new periodic work as a `{func, period_ms}` entry in `schedule_task_t[]`.
+`schedule_init()` is the single entry point for all app-layer hardware init (including `uart_rx_init(&huart2)`, `blue_uart_send_boot()` boot prompt, and **`HAL_TIM_Base_Start_IT(&htim1)`** to start the 1ms control interrupt); the three PID globals get their defaults from static initializers in `task.c` (`pid_angle`: kp=3.5/ki=0.1/kd=1.5, out ±100; `pid_speed`: kp=2.1/ki=0.015/kd=1.3, out_max/min = ±15 (输出=期望倾角); `pid_turn`: kp=4/ki=3/kd=0, out ±50). `main.c` is now a thin shell that calls `schedule_init()` once then loops on `schedule_run()`. Add new periodic work as a `{func, period_ms}` entry in `schedule_task_t[]`.
 
-Current task table: `OLED_proc` 50 ms, `key_proc` 10 ms, `MPU6050_proc` 10 ms, `PID_speed_proc` 50 ms, `PID_turn_proc` 50 ms, `PID_angel_proc` 5 ms, `remote_proc` 20 ms, `led_proc` 50 ms, `uart_proc` 1 ms, `blue_uart_report` 40 ms.
+Current task table: `OLED_proc` 200 ms (局部刷新), `key_proc` 10 ms, `remote_proc` 20 ms, `led_proc` 50 ms, `uart_proc` 1 ms, `blue_uart_report` 40 ms.
 
 **姿态 (`MPU6050_proc`, 10 ms, 与 PID 环同步)** 读六轴原始数据 (IMU 配置 ±4g / ±500°/s / 不滤波, 换算宏在 `MPU6050.h`), `GYRO_Y -= 141` 零漂补偿, 计算三个角度: `angle_acc = -atan2(ACC_X,ACC_Z)*180/π` (加速度计角), `angle_gro = angle + GYRO_Y/32768*500*dt` (陀螺仪积分), `angle = 0.01*angle_acc + 0.99*angle_gro` (互补滤波, 权重 0.01)。角度偏差超过 ±50° 自动 `run_flag=0`。`OLED_proc` 显示 `DEBUG_PID`(=pid_speed) 的 KP/KI/KD/Target/Actual。
 
-**PID 三环 (内环角度 5 ms + 外环速度 50 ms + 转向环 50 ms 级联)**:
-- `PID_angel_proc` (5 ms, 内环): `pid_angle.actual = angle`, `PID_update(&pid_angle)`, `ave_pwm = -pid_angle.out`, 合成 `left/right_pwm` (叠加 `dif_pwm/2`) 并 `motor_set` 驱动电机 — **唯一驱动电机的任务**。
-- `PID_speed_proc` (50 ms, 外环): `encoder_get(0/1)` 读增量, `速度 = 增量/407(每圈计数)/dt` 得转/秒, 平均成 `ave_speed` 作为 `pid_speed.actual`, `PID_update(&pid_speed)`, 输出 `pid_angle.target = pid_speed.out` (限幅 ±15°)。级联: 速度环输出 = 角度环目标, 抑制单向漂移。
-- `PID_turn_proc` (50 ms, 转向环): `dif_speed` 作为 `pid_turn.actual`, 输出 `dif_pwm` (差分PWM) 实现左右转弯; 停止时清零转向环积分防回正冲击。
-- `remote_proc` (20 ms, 蓝牙遥控): 读 `joystick`, `pid_speed.target = LY/25`(前后), `pid_turn.target = RX/25`(转向)。
+**PID 三环 (全部在 TIM1 1ms 中断内分频执行, 硬实时, 参考工程同款结构)**:
+- **TIM1** (1ms, 高级定时器, 由 `HAL_TIM_PeriodElapsedCallback` 处理, 定义在 `task.c`): 内部 Count0/Count1 分频。
+- `control_loop_10ms()` (每 10ms): 读 MPU6050 (软件I2C) + 零漂补偿 + 互补滤波(`angle=0.01*acc+0.99*gyro`, 固定dt=0.01) + 倒地检测(±50°自动停) + **角度环(内环)**: `pid_angle.actual=angle` → `ave_pwm=-out` → 合成 `left/right_pwm` (叠加 `dif_pwm/2`) → `motor_set` 驱动电机 — **唯一驱动电机的函数**。
+- `control_loop_50ms()` (每 50ms): `encoder_get(0/1)` 读增量, `速度=增量/407(每圈计数)/0.05` 得转/秒 → `ave_speed`/`dif_speed` → **速度环(外环)**: 输出 `pid_angle.target = pid_speed.out` (限幅±15°) + **转向环**: `dif_pwm = pid_turn.out` (停止时清零积分防回正冲击)。
+- 级联: 速度环输出=角度环目标, 抑制单向漂移; 转向环输出=差分PWM, 左右转弯。
 - `key_proc` 调整 `DEBUG_PID.target`: K0 切换启停 (启动时 `PID_init` 全部), K1 target+10, K2 target−10, K3 忽略。PID 参数需在车上整定。
 
 ## Gotchas

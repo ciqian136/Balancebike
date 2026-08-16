@@ -1,11 +1,15 @@
 //
 // Created by USER on 2026/8/2.
 //
+// 架构:姿态解算 + 三环PID(角度/速度/转向) 全部在 TIM1 1ms 中断里执行
+//   (参考示例工程同款结构:中断内分频 10ms 跑姿态+角度环, 50ms 跑速度环+转向环)
+//   主循环调度器只保留: OLED(200ms局部刷新)/按键/蓝牙收发/遥控/LED
 
 #include "task.h"
 #include "communicate/blue_uart_control.h"  /* 通用蓝牙控制框架 */
 #include "uart_rx.h"    /* 串口接收队列 */
 #include "usart.h"      /* huart2(蓝牙) */
+#include "tim.h"        /* htim1(1ms中断) */
 #include <math.h>       /* atan2f */
 
 #define DEBUG_PID pid_angle //调试用的pid
@@ -16,6 +20,8 @@
 #define GYRO_Y_OFFSET    141
 /* 编码器每圈计数(实测):407 ≈ 44磁极 × 减速比9.27666,用于速度换算(转/秒) */
 #define ENCODER_PPR      407.0f
+/* 互补滤波系数(参考工程Alpha=0.01,偏向陀螺仪) */
+#define FILTER_ALPHA     0.01f
 
 /* ================= 任务间共享的全局变量 ================= */
 
@@ -65,21 +71,164 @@ static int8_t ave_pwm=0, dif_pwm=0;         // 平均pwm与差分pwm
 static float left_speed=0, right_speed=0;   // 左右轮速度
 float ave_speed=0, dif_speed=0;             // 平均速度与差分速度(供数据回传)
 
-/* ================= 任务函数 ================= */
+/* ================= TIM1 1ms 中断: 姿态 + 三环 PID ================= */
 
+/* 10ms: 读MPU6050 + 互补滤波 + 倒地检测 + 角度环PID -> 电机 */
+void control_loop_10ms(void)
+{
+    /* 读取六轴原始数据 */
+    MPU6050_GetData(&mpu6050_data);
+    mpu6050_data.GYRO_Y -= GYRO_Y_OFFSET;   /* 陀螺仪Y轴零漂补偿(实测值) */
+
+    /* 加速度计计算角度: -atan2(ACC_X, ACC_Z) * 180/π (与参考工程一致) */
+    angle_acc = -atan2(mpu6050_data.ACC_X, mpu6050_data.ACC_Z) * 180.0 / 3.14159f + ANGLE_ACC_OFFSET;
+
+    /* 陀螺仪积分角度: 量程±500°/s, 中断固定周期10ms */
+    angle_gro = angle + mpu6050_data.GYRO_Y / 32768.0f * 500.0f * 0.01f;
+
+    /* 互补滤波融合 */
+    angle = FILTER_ALPHA * angle_acc + (1.0f - FILTER_ALPHA) * angle_gro;
+
+    /* 倒地保护:角度超出±50°自动停止 */
+    if (angle > 50.0f || angle < -50.0f)
+    {
+        run_flag = 0;
+    }
+
+    /* 角度环PID -> 平均PWM -> 左右PWM -> 电机 */
+    if (run_flag == 1)
+    {
+        pid_angle.actual = angle;
+        PID_update(&pid_angle);
+        ave_pwm = -(int8_t)pid_angle.out;
+
+        left_pwm  = ave_pwm + dif_pwm / 2;
+        right_pwm = ave_pwm - dif_pwm / 2;
+
+        if (left_pwm > 100)  left_pwm = 100;
+        else if (left_pwm < -100) left_pwm = -100;
+        if (right_pwm > 100)  right_pwm = 100;
+        else if (right_pwm < -100) right_pwm = -100;
+
+        motor_set(0, left_pwm);
+        motor_set(1, right_pwm);
+    }
+    else
+    {
+        motor_set(0, 0);
+        motor_set(1, 0);
+    }
+}
+
+/* 50ms: 编码器速度 + 速度环(外环) + 转向环 */
+void control_loop_50ms(void)
+{
+    /* 编码器增量 -> 速度(转/秒), 中断固定周期50ms */
+    left_speed  = encoder_get(0) / ENCODER_PPR / 0.05f;
+    right_speed = encoder_get(1) / ENCODER_PPR / 0.05f;
+
+    ave_speed = (left_speed + right_speed) / 2.0f;
+    dif_speed = left_speed - right_speed;
+
+    if (run_flag == 1)
+    {
+        /* 速度环: 平均速度 -> 角度环目标(串级PID,抑制单向漂移) */
+        pid_speed.actual = ave_speed;
+        PID_update(&pid_speed);
+        pid_angle.target = pid_speed.out;
+
+        /* 转向环: 差分速度 -> 差分PWM(左右转弯) */
+        pid_turn.actual = dif_speed;
+        PID_update(&pid_turn);
+        dif_pwm = (int8_t)pid_turn.out;
+    }
+    else
+    {
+        dif_pwm = 0;
+        PID_init(&pid_turn);    /* 停止时清零转向环积分,防止回正冲击 */
+    }
+}
+
+/* HAL 定时器更新回调: TIM1 每 1ms 触发一次,内部 10ms/50ms 分频
+ * (由 stm32f1xx_it.c 的 TIM1_UP_IRQHandler -> HAL_TIM_IRQHandler 调用) */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    static uint16_t Count0 = 0, Count1 = 0;
+
+    if (htim->Instance != TIM1) return;     /* 只处理TIM1 */
+
+    /* 计次分频: 每10ms执行姿态+角度环 */
+    Count0++;
+    if (Count0 >= 10)
+    {
+        Count0 = 0;
+        control_loop_10ms();
+    }
+
+    /* 计次分频: 每50ms执行速度环+转向环 */
+    Count1++;
+    if (Count1 >= 50)
+    {
+        Count1 = 0;
+        control_loop_50ms();
+    }
+}
+
+/* ================= 主循环任务(调度器) ================= */
+
+/* OLED: 200ms 局部刷新(标签固定,仅刷新数值区域,减少I2C传输) */
 void OLED_proc(void)
 {
-    OLED_Clear();
-    OLED_Printf(0, 0, OLED_6X8, "Ang:%+5.2f", angle);
-    OLED_Printf(0, 8, OLED_6X8, "Spd:%+5.2f", ave_speed);
-    OLED_Printf(0, 16, OLED_6X8, "KP:%+3.2f", DEBUG_PID.kp);
-    OLED_Printf(0, 24, OLED_6X8, "KI:%+3.2f", DEBUG_PID.ki);
-    OLED_Printf(0, 32, OLED_6X8, "KD:%+3.2f", DEBUG_PID.kd);
-    OLED_Printf(0, 40, OLED_6X8, "Targe:%+4.2f", DEBUG_PID.target);
-    OLED_Printf(0, 48, OLED_6X8, "Actual:%+4.2f", DEBUG_PID.actual);
-    OLED_Printf(0, 56, OLED_6X8, "PWM:L%+3d R%+3d", left_pwm, right_pwm);
+    static uint8_t first = 1;
 
-    OLED_Update();
+    if (first)                              /* 首帧:全屏刷标签+数值 */
+    {
+        OLED_Clear();
+        OLED_Printf(0, 0,  OLED_6X8, "Ang:");
+        OLED_Printf(0, 8,  OLED_6X8, "Spd:");
+        OLED_Printf(0, 16, OLED_6X8, "KP:");
+        OLED_Printf(0, 24, OLED_6X8, "KI:");
+        OLED_Printf(0, 32, OLED_6X8, "KD:");
+        OLED_Printf(0, 40, OLED_6X8, "Tar:");
+        OLED_Printf(0, 48, OLED_6X8, "Act:");
+        OLED_Printf(0, 56, OLED_6X8, "PWM:");
+        OLED_Update();
+        first = 0;
+        return;
+    }
+
+    /* 后续: 只清+刷数值区域(标签不动) */
+    OLED_ClearArea(24, 0, 36, 8);
+    OLED_Printf(24, 0, OLED_6X8, "%+5.2f", angle);
+    OLED_UpdateArea(24, 0, 36, 8);
+
+    OLED_ClearArea(24, 8, 36, 8);
+    OLED_Printf(24, 8, OLED_6X8, "%+5.2f", ave_speed);
+    OLED_UpdateArea(24, 8, 36, 8);
+
+    OLED_ClearArea(18, 16, 36, 8);
+    OLED_Printf(18, 16, OLED_6X8, "%+3.2f", DEBUG_PID.kp);
+    OLED_UpdateArea(18, 16, 36, 8);
+
+    OLED_ClearArea(18, 24, 36, 8);
+    OLED_Printf(18, 24, OLED_6X8, "%+3.2f", DEBUG_PID.ki);
+    OLED_UpdateArea(18, 24, 36, 8);
+
+    OLED_ClearArea(18, 32, 36, 8);
+    OLED_Printf(18, 32, OLED_6X8, "%+3.2f", DEBUG_PID.kd);
+    OLED_UpdateArea(18, 32, 36, 8);
+
+    OLED_ClearArea(24, 40, 36, 8);
+    OLED_Printf(24, 40, OLED_6X8, "%+4.2f", DEBUG_PID.target);
+    OLED_UpdateArea(24, 40, 36, 8);
+
+    OLED_ClearArea(24, 48, 36, 8);
+    OLED_Printf(24, 48, OLED_6X8, "%+4.2f", DEBUG_PID.actual);
+    OLED_UpdateArea(24, 48, 36, 8);
+
+    OLED_ClearArea(30, 56, 60, 8);
+    OLED_Printf(30, 56, OLED_6X8, "L%+3d R%+3d", left_pwm, right_pwm);
+    OLED_UpdateArea(30, 56, 60, 8);
 }
 
 // 按键任务:读取 + 解析按键 + 调控PID目标速度(不再直接驱动PWM)
@@ -114,94 +263,6 @@ void key_proc(void)
                 default: break;
             }
         }
-    }
-}
-
-// MPU6050任务:读取六轴数据并计算车体俯仰角(互补滤波)
-void MPU6050_proc(void)
-{
-    //获取当前准确时间
-    static uint32_t last_time=0;
-    uint32_t now=HAL_GetTick();
-    if (last_time==0) { last_time=now; return; }  // 首次调用只记录时间,避免dt巨大
-    float dt = (now-last_time)/1000.0f;
-    //互补滤波
-    static float a=0.01;
-
-    MPU6050_GetData(&mpu6050_data);
-    mpu6050_data.GYRO_Y-=GYRO_Y_OFFSET;   // 陀螺仪Y轴零漂补偿(实测值)
-    angle_acc = -atan2(mpu6050_data.ACC_X, mpu6050_data.ACC_Z)*180.0/3.1415+ANGLE_ACC_OFFSET;//加速度计计算的角度(+零点补偿)
-    angle_gro=angle+mpu6050_data.GYRO_Y/32768.0*500*dt;
-
-    angle=a*angle_acc+(1-a)*angle_gro;
-
-    last_time=now;
-    //如果角度偏差太大直接关闭运行
-    if (angle>50||angle<-50) run_flag=0;
-
-}
-
-// PID角度环任务
-void PID_angel_proc(void)
-{
-    if (run_flag==1)
-    {
-        pid_angle.actual=angle;
-        PID_update(&pid_angle);
-        ave_pwm=-pid_angle.out;
-
-        left_pwm=ave_pwm+dif_pwm/2;
-        right_pwm=ave_pwm-dif_pwm/2;
-
-        if (left_pwm>100) left_pwm=100;
-        else if (left_pwm<-100) left_pwm=-100;
-        if (right_pwm>100) right_pwm=100;
-        else if (right_pwm<-100) right_pwm=-100;
-
-        motor_set(0,left_pwm);
-        motor_set(1,right_pwm);
-    }
-    else//关闭电机驱动
-    {
-        motor_set(0,0);
-        motor_set(1,0);
-    }
-}
-// PID速度环任务:输出给角度环目标值(与参考工程级联方式一致)
-void PID_speed_proc(void)
-{
-    static uint32_t last_time=0;
-    uint32_t now=HAL_GetTick();
-    if (last_time==0) { last_time=now; return; }  // 首次调用只记录时间
-    float dt = (now-last_time)/1000.0f;//单位秒
-    if (dt<=0.0f) { last_time=now; return; }
-    left_speed=encoder_get(0)/ENCODER_PPR/dt;   // 实测一圈变化值407,转/秒
-    right_speed=encoder_get(1)/ENCODER_PPR/dt;
-
-    ave_speed=(left_speed+right_speed)/2;
-    dif_speed=left_speed-right_speed;
-    if (run_flag==1)
-    {
-        pid_speed.actual=ave_speed;
-        PID_update(&pid_speed);
-        pid_angle.target = pid_speed.out;   // 速度环输出->角度环目标(串级PID)
-    }
-    last_time=now;
-}
-
-// PID转向环任务:差分速度->差分PWM,实现左右转弯(参考工程TurnPID)
-void PID_turn_proc(void)
-{
-    if (run_flag==1)
-    {
-        pid_turn.actual=dif_speed;
-        PID_update(&pid_turn);
-        dif_pwm=(int8_t)pid_turn.out;       // 转向环输出->差分PWM
-    }
-    else
-    {
-        dif_pwm=0;
-        PID_init(&pid_turn);                // 停止时清零转向环积分,防止回正冲击
     }
 }
 
