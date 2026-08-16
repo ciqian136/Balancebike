@@ -17,7 +17,7 @@ cmake --build --preset Debug  # produces basetest.elf
 
 Release preset also available. The toolchain file is `cmake/gcc-arm-none-eabi.cmake`.
 
-**Bluetooth control** (USART2 @ 9600): the phone app sends **4 control formats**, each mapped to one control function in `APP/communicate/blue_uart_control.c` — free text (`run`/`stop`/`reset`, newline-terminated), `[key,名称,down|up]`, `[slider,名称,值]` (slider values used directly, no scaling — user configures the app's range/step), and `[joystick,LX,LY,RX,RY]` (only-left → RX=RY=0, only-right → LX=LY=0). On power-up the firmware sends a one-time `bike,ready\r\n` boot prompt, then streams `[plot,angle_acc,angle_gro]` every 40 ms.
+**Bluetooth control** (USART2 @ 9600): the phone app sends **4 control formats**, each mapped to one control function in `APP/communicate/blue_uart_control.c` — free text (`run`/`stop`/`reset`, newline-terminated), `[key,名称,down|up]`, `[slider,名称,值]` (slider values used directly, no scaling — user configures the app's range/step), and `[joystick,LX,LY,RX,RY]` (only-left → RX=RY=0, only-right → LX=LY=0). 命令与按键均已实现: `run`/`stop`/`reset` 控制启停, 蓝牙 K0 切换启停、K1/K2 调整速度环目标 (±1)。滑杆表 `slider_table[]` 覆盖三环全部参数: `kp/ki/kd`(角度环短名) 与 `AngleKp/AngleKi/AngleKd`、`SpeedKp/SpeedKi/SpeedKd`、`TurnKp/TurnKi/TurnKd`、`Offset`。摇杆 `joystick` 由 `remote_proc` 任务消费: `pid_speed.target = LY/25`(前后), `pid_turn.target = RX/25`(转向)。`blue_uart_report()` 每 40 ms 回传 `[plot,angle,ave_speed]` 供 APP 绘制。On power-up the firmware sends a one-time `bike,ready\r\n` boot prompt.
 
 > `tools/uart_proto_test.py` tested the **old binary `0x55` frame protocol** / USART1 — it has been deleted.
 
@@ -55,28 +55,33 @@ Key invariants:
 
 ### 通用蓝牙控制框架 (`APP/communicate/blue_uart_control.c`)
 
-USART2 (Bluetooth) carries **control commands** from the phone app; `uart_proc` in `task.c` drains the queue and feeds the bytes to the parser. **4 种控制格式各对应一个控制函数**, 新功能只需扩展对应表/分支:
+USART2 (Bluetooth) carries **control commands** from the phone app; `uart_proc` in `task.c` drains the queue and feeds the bytes to the parser. **4 种控制格式各对应一个控制函数**, 新功能只需扩展对应表/分支. 已实现完整遥控功能:
 
 - **USART2 (Bluetooth, 9600)** —
-  - `[slider,名称,值]` → `slider_control`: 表 `slider_table[]` 把滑杆名称映射到被控变量指针, 当前为 **kp/ki/kd** (值直接使用, 不缩放 — APP 侧配置范围); 新增滑杆=加一行。
-  - `[key,名称,down|up]` → `key_control`: 表 `key_table[]` (K0 切换启停, K1 target+10, K2 target−10); 新增按键=加一行。
-  - `[joystick,LX,LY,RX,RY]` → `joystick_control`: 仅写入全局 `joystick` (摇杆状态), 消费任务自行读取。
-  - 帧外自由文本 (遇 `\r`/`\n` 结束) → `text_control`: 表 `text_cmds[]` (run/stop/reset); 新增命令=加一行。
-  - `blue_uart_send_boot()` 上电发送一次 `bike,ready\r\n` 提示; `blue_uart_report()` 周期发送 `[plot,angle_acc,angle_gro]\r\n` 供 App 绘图。
+  - `[slider,名称,值]` → `slider_control`: 表 `slider_table[]` 把滑杆名称映射到被控变量指针, 覆盖 **角度环(kp/ki/kd 或 AngleKp/AngleKi/AngleKd)、速度环(SpeedKp/SpeedKi/SpeedKd)、转向环(TurnKp/TurnKi/TurnKd)、Offset** (值直接使用, 不缩放 — APP 侧配置范围); 新增滑杆=加一行。
+  - `[key,名称,down|up]` → `key_control`: 表 `key_table[]` (K0 切换启停, K1 速度目标+1, K2 速度目标−1); 新增按键=加一行。
+  - `[joystick,LX,LY,RX,RY]` → `joystick_control`: 写入全局 `joystick`, 由 `remote_proc` 任务消费 (LY→速度环目标, RX→转向环目标)。
+  - 帧外自由文本 (遇 `\r`/`\n` 结束) → `text_control`: 表 `text_cmds[]` (run 启动/stop 停止/reset 复位); 新增命令=加一行。
+  - `blue_uart_send_boot()` 上电发送一次 `bike,ready\r\n` 提示; `blue_uart_report()` 周期发送 `[plot,angle,ave_speed]\r\n` 供 App 绘图(数据回传)。
 
-Slider values are written into the active debug loop `PID_t pid_angle` (aliased `DEBUG_PID` in `task.c` / `blue_uart_control.c`) through a name→field table (`slider_table[]` in `blue_uart_control.c`). Float reporting uses `printf %.2f`, enabled by the `-u _printf_float` linker flag in `cmake/gcc-arm-none-eabi.cmake` (costs ~4 KB FLASH).
+Slider values are written into the active debug loop `PID_t pid_speed` (aliased `DEBUG_PID` in `task.c` / `blue_uart_control.c`) through a name→field table (`slider_table[]` in `blue_uart_control.c`). Float reporting uses `printf %.2f`, enabled by the `-u _printf_float` linker flag in `cmake/gcc-arm-none-eabi.cmake` (costs ~4 KB FLASH).
 
 ### Task scheduler (`APP/task/schedule.c`)
 
-Cooperative, time-sliced loop: `schedule_task_t[]` holds `{func, period_ms}` and `schedule_run()` fires each when `HAL_GetTick()` elapses. Tasks in `task.c` communicate through **shared global variables** (producers write, OLED task reads: `key_display_id`, `mpu6050_data`). PID state lives in three globals `pid_angle` / `pid_speed` / `pid_turn`; the active debug/control loop is `pid_angle`, aliased `DEBUG_PID`.
+Cooperative, time-sliced loop: `schedule_task_t[]` holds `{func, period_ms}` and `schedule_run()` fires each when `HAL_GetTick()` elapses. Tasks in `task.c` communicate through **module-local globals** (角度/速度/PWM 状态, `run_flag` 等) plus three extern PID globals `pid_angle` / `pid_speed` / `pid_turn` (declared in `task.h`). The active debug/control loop is **`pid_angle`**, aliased `DEBUG_PID` (OLED/蓝牙命令默认调试对象).
 
-`schedule_init()` is the single entry point for all app-layer hardware init (including `uart_rx_init(&huart2)` and `blue_uart_send_boot()` for the Bluetooth boot prompt); the three PID globals get their defaults from static initializers in `task.c` (kp/ki/kd = 0, d_alpha = 0.7, output/integral limits ±100). `main.c` is now a thin shell that calls `schedule_init()` once then loops on `schedule_run()`. Add new periodic work as a `{func, period_ms}` entry in `schedule_task_t[]`.
+`schedule_init()` is the single entry point for all app-layer hardware init (including `uart_rx_init(&huart2)` and `blue_uart_send_boot()` for the Bluetooth boot prompt); the three PID globals get their defaults from static initializers in `task.c` (`pid_angle`: kp=3.5/ki=0.1/kd=1.5, out ±100; `pid_speed`: kp=2.1/ki=0.015/kd=1.3, out_max/min = ±15 (输出=期望倾角); `pid_turn`: kp=4/ki=3/kd=0, out ±50). `main.c` is now a thin shell that calls `schedule_init()` once then loops on `schedule_run()`. Add new periodic work as a `{func, period_ms}` entry in `schedule_task_t[]`.
 
-Current task table: `OLED_proc` 50 ms, `key_proc` 10 ms, `MPU6050_proc` 10 ms, `PID_control_proc` 10 ms, `led_proc` 500 ms, `uart_proc` 1 ms, `blue_uart_report` 40 ms.
+Current task table: `OLED_proc` 50 ms, `key_proc` 10 ms, `MPU6050_proc` 10 ms, `PID_speed_proc` 50 ms, `PID_turn_proc` 50 ms, `PID_angel_proc` 5 ms, `remote_proc` 20 ms, `led_proc` 50 ms, `uart_proc` 1 ms, `blue_uart_report` 40 ms.
 
-**姿态 (`MPU6050_proc`, 10 ms, 与 PID 环同步)** 读六轴原始数据，计算三个角度全局量：`angle_acc` = `atan2(ACC_X,ACC_Y)*180/π`，`angle_gro` 为陀螺仪积分 `+= GYRO_Z*scale*0.01`，`angle` 为互补滤波 `0.98*angle + 0.02*angle_acc`（IMU 配置 ±4g / ±500°/s / DLPF 94Hz，换算宏在 `MPU6050.h`）。`OLED_proc` 仅显示三个角度 `acc/gyro/angle`（角度调试阶段）；蓝牙曲线上报 `[plot,angle_acc,angle_gro]`。
+**姿态 (`MPU6050_proc`, 10 ms, 与 PID 环同步)** 读六轴原始数据 (IMU 配置 ±4g / ±500°/s / 不滤波, 换算宏在 `MPU6050.h`), `GYRO_Y -= 141` 零漂补偿, 计算三个角度: `angle_acc = -atan2(ACC_X,ACC_Z)*180/π` (加速度计角), `angle_gro = angle + GYRO_Y/32768*500*dt` (陀螺仪积分), `angle = 0.01*angle_acc + 0.99*angle_gro` (互补滤波, 权重 0.01)。角度偏差超过 ±50° 自动 `run_flag=0`。`OLED_proc` 显示 `DEBUG_PID`(=pid_speed) 的 KP/KI/KD/Target/Actual。
 
-**PID 控制环 (`PID_control_proc`, 10 ms)** reads both encoders via `encoder_get()` (which read-and-clears the counter), averages them into `DEBUG_PID.actual` (currently `pid_angle`; feedback is 每 10 ms 周期的增量计数 — 三环 WIP 迈向角度环), calls `PID_update(&DEBUG_PID)`, and drives both motors with `motor_set(0/1, DEBUG_PID.out)` — motors only ever driven by this task. `key_proc` adjusts `DEBUG_PID.target` (K0 → 0, K1 → +10, K2 → −10, K3 ignored). **三环 WIP：`pid_angle`（当前 DEBUG_PID，驱动电机）、`pid_speed`/`pid_turn` 已声明暂未使用。kp/ki/kd 初值为 0（电机不动，安全），经蓝牙 slider 调节；PID 参数需在车上整定。**
+**PID 三环 (内环角度 5 ms + 外环速度 50 ms + 转向环 50 ms 级联)**:
+- `PID_angel_proc` (5 ms, 内环): `pid_angle.actual = angle`, `PID_update(&pid_angle)`, `ave_pwm = -pid_angle.out`, 合成 `left/right_pwm` (叠加 `dif_pwm/2`) 并 `motor_set` 驱动电机 — **唯一驱动电机的任务**。
+- `PID_speed_proc` (50 ms, 外环): `encoder_get(0/1)` 读增量, `速度 = 增量/407(每圈计数)/dt` 得转/秒, 平均成 `ave_speed` 作为 `pid_speed.actual`, `PID_update(&pid_speed)`, 输出 `pid_angle.target = pid_speed.out` (限幅 ±15°)。级联: 速度环输出 = 角度环目标, 抑制单向漂移。
+- `PID_turn_proc` (50 ms, 转向环): `dif_speed` 作为 `pid_turn.actual`, 输出 `dif_pwm` (差分PWM) 实现左右转弯; 停止时清零转向环积分防回正冲击。
+- `remote_proc` (20 ms, 蓝牙遥控): 读 `joystick`, `pid_speed.target = LY/25`(前后), `pid_turn.target = RX/25`(转向)。
+- `key_proc` 调整 `DEBUG_PID.target`: K0 切换启停 (启动时 `PID_init` 全部), K1 target+10, K2 target−10, K3 忽略。PID 参数需在车上整定。
 
 ## Gotchas
 

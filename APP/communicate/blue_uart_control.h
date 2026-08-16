@@ -40,7 +40,7 @@ void blue_uart_feed(uint8_t byte);
 /* 上电发送一次蓝牙开启提示(bike,ready\r\n) */
 void blue_uart_send_boot(void);
 
-/* 周期上报USART2曲线: [plot,angle_acc,angle_gro] (建议40ms,蓝牙慢) */
+/* 周期上报USART2曲线: [plot,angle,ave_speed] (建议40ms,蓝牙慢) */
 void blue_uart_report(void);
 
 #endif //BASETEST_BLUE_UART_CONTROL_H

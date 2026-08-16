@@ -5,7 +5,7 @@
 //   4 种控制格式: 自由文本 / [key,...] / [slider,...] / [joystick,...]
 //   帧外字节累计为自由文本(遇换行交给 text_control),
 //   帧内字节按逗号切分后分发到对应控制函数,
-//   周期上报 "[plot,angle_acc,angle_gro]"。
+//   周期上报 "[plot,值,值]"。
 // 扩展方式: 新增滑杆/按键/文本命令 -> 在对应表里加一行;
 //           新增 [type,...] 帧格式 -> 在 bt_parse_frame 加分支 + 实现控制函数。
 // 浮点上报用 printf %f(链接器已加 -u _printf_float 使能 nano 浮点格式化)
@@ -48,10 +48,28 @@ typedef struct
     const char *cmd;
     text_cmd_fn_t fn;
 } text_cmd_t;
-
-static void cmd_run(void)   { run_flag = 1; }
-static void cmd_stop(void)  { run_flag = 0; }
-static void cmd_reset(void) { PID_init(&DEBUG_PID); run_flag = 0; }
+//控制命令函数
+static void cmd_run(void)    /* run: 启动平衡(清空PID历史后置运行标志) */
+{
+    if (run_flag == 0)
+    {
+        PID_init(&pid_angle);
+        PID_init(&pid_speed);
+        PID_init(&pid_turn);
+        run_flag = 1;
+    }
+}
+static void cmd_stop(void)   /* stop: 停止运行 */
+{
+    run_flag = 0;
+}
+static void cmd_reset(void)  /* reset: 停止并清空全部PID状态 */
+{
+    run_flag = 0;
+    PID_init(&pid_angle);
+    PID_init(&pid_speed);
+    PID_init(&pid_turn);
+}
 
 static const text_cmd_t text_cmds[] =
 {
@@ -81,26 +99,28 @@ typedef struct
     void (*on_down)(void);   /* 按下触发(松开状态用不到时可留空) */
     void (*on_up)(void);     /* 松开触发 */
 } key_item_t;
-
-static void key_k0_down(void)      /* K0: 切换启停 */
+//按键按下控制函数
+static void key_k0_down(void)      /* K0: 切换启停(与板上K0一致) */
 {
     if (run_flag == 0)
     {
+        PID_init(&pid_angle);
+        PID_init(&pid_speed);
+        PID_init(&pid_turn);
         run_flag = 1;
     }
     else
     {
-        PID_init(&DEBUG_PID);
         run_flag = 0;
     }
 }
-static void key_k1_down(void)      /* K1: 目标速度 +10 */
+static void key_k1_down(void)      /* K1: 目标速度 +1(对应遥控器上调) */
 {
-    DEBUG_PID.target += 10;
+    pid_speed.target += 1.0f;
 }
-static void key_k2_down(void)      /* K2: 目标速度 -10 */
+static void key_k2_down(void)      /* K2: 目标速度 -1(对应遥控器下调) */
 {
-    DEBUG_PID.target -= 10;
+    pid_speed.target -= 1.0f;
 }
 
 static const key_item_t key_table[] =
@@ -134,9 +154,24 @@ typedef struct
 
 static const slider_item_t slider_table[] =
 {
-    { "kp", &DEBUG_PID.kp },
-    { "ki", &DEBUG_PID.ki },
-    { "kd", &DEBUG_PID.kd },
+    /* 角度环(短名,兼容旧APP) */
+    { "kp", &pid_angle.kp },
+    { "ki", &pid_angle.ki },
+    { "kd", &pid_angle.kd },
+    /* 角度环(参考示例APP命名) */
+    { "AngleKp", &pid_angle.kp },
+    { "AngleKi", &pid_angle.ki },
+    { "AngleKd", &pid_angle.kd },
+    /* 速度环 */
+    { "SpeedKp", &pid_speed.kp },
+    { "SpeedKi", &pid_speed.ki },
+    { "SpeedKd", &pid_speed.kd },
+    /* 转向环 */
+    { "TurnKp", &pid_turn.kp },
+    { "TurnKi", &pid_turn.ki },
+    { "TurnKd", &pid_turn.kd },
+    /* 角度环输出偏移(死区补偿;参考示例通过Offset滑杆调整) */
+    { "Offset", &pid_angle.out_offset },
     /* 新增滑杆示例: { "target", &DEBUG_PID.target } */
 };
 #define SLIDER_ITEM_NUM (sizeof(slider_table) / sizeof(slider_table[0]))
@@ -147,7 +182,7 @@ void slider_control(const char *name, float value)
     {
         if (name_eq(name, slider_table[i].name))
         {
-            *slider_table[i].target = value;   /* 值直接使用,不映射(APP 侧配置范围) */
+            *slider_table[i].target = value;
             return;
         }
     }
@@ -271,5 +306,6 @@ void blue_uart_send_boot(void)
 
 void blue_uart_report(void)
 {
-    uart_printf(&huart2, "[plot,%.2f,%.2f]",angle_acc, angle_gro);
+    /* 数据回传(参考示例回传角度/速度):[plot,车体倾角,平均速度] 供APP绘制 */
+    uart_printf(&huart2, "[plot,%.2f,%.2f]", angle, ave_speed);
 }

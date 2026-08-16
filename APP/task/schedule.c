@@ -13,8 +13,11 @@ task schedule_task_t[]=
     {OLED_proc,50,0},
     {key_proc,10,0},
     {MPU6050_proc,10,0},
-    {PID_proc,10,0},
-    {led_proc,500,0},
+    {PID_speed_proc,50,0},      /* 速度环(外环):50ms读编码器算速度,输出给角度环目标 */
+    {PID_turn_proc,50,0},       /* 转向环:50ms差分速度->差分PWM,左右转弯 */
+    {PID_angel_proc,5,0},       /* 角度环(内环):5ms控制电机 */
+    {remote_proc,20,0},         /* 蓝牙摇杆遥控:20ms摇杆值->速度/转向环目标 */
+    {led_proc,50,0},
     {uart_proc,1,0},
     {blue_uart_report,40,0},
 };
